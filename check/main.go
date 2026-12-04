@@ -1,4 +1,5 @@
-// Command check validates product.json. With --release it also fails on any
+// Command check validates product.json and scans tracked files for the product
+// name and slug (the brand-literal check). With --release it also fails on any
 // null value and on a change to identifiers locked by publishing.
 package main
 
@@ -20,12 +21,23 @@ const snapshotName = "published-identifiers.json"
 
 func main() {
 	release := flag.Bool("release", false, "also fail on null values and changed published identifiers")
+	root := flag.String("root", "", "only run the brand-literal scan on the git work tree at `DIR`")
 	flag.Parse()
 	if flag.NArg() > 0 {
 		fmt.Fprintln(os.Stderr, "check: unexpected argument", flag.Arg(0))
 		os.Exit(2)
 	}
-	if err := run(*release); err != nil {
+	if *root != "" && *release {
+		fmt.Fprintln(os.Stderr, "check: -root and --release cannot be combined")
+		os.Exit(2)
+	}
+	var err error
+	if *root != "" {
+		err = scanBrand(*root)
+	} else if err = run(*release); err == nil && bareScan() {
+		err = scanBrand(".")
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "check:", err)
 		os.Exit(1)
 	}

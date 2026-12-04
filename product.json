@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "name": "ShipAFK",
+  "slug": "shipafk",
+  "tagline": "Mission control for AI-assisted development",
+  "domain": null,
+  "legal_entity": null,
+  "legal_address": null,
+  "support_email": null,
+  "security_email": null,
+  "identifiers": {
+    "apple_bundle_id": null, "apple_team_id": null, "android_application_id": null,
+    "url_scheme": "shipafk", "go_module": null, "github_org": null, "firebase_project_id": null,
+    "published": false
+  },
+  "hosts": {"api": "api", "relay": "relay", "push": "push", "docs": "docs", "links": "go", "downloads": "downloads"},
+  "currency": "USD",
+  "plans": [
+    {"id": "solo", "name": "Solo", "cpu_kind": "shared", "cpus": 2, "memory_mb": 4096, "volume_gb": 20,
+     "relay_gb_month": 50, "price_monthly": null, "price_yearly": null},
+    {"id": "pro", "name": "Pro", "cpu_kind": "shared", "cpus": 4, "memory_mb": 8192, "volume_gb": 50,
+     "relay_gb_month": 150, "price_monthly": null, "price_yearly": null}
+  ],
+  "regions": [
+    {"id": "iad", "label": "US East"}, {"id": "fra", "label": "Europe (Frankfurt)"}, {"id": "sin", "label": "Asia (Singapore)"}
+  ],
+  "self_host_relay": {"free_gb_month": 5, "throttle_kbps": 256},
+  "idle_stop_minutes": 15
+}

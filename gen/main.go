@@ -1,10 +1,13 @@
 // Command gen renders the brand outputs of one repo from product.json:
 //
 //	gen -repo core|cloud|apps|product -out DIR
+//	gen -rename
 //
 // product.json is read from product/product.json when that file exists, otherwise
 // from product.json. Null values take their development value. Outputs are written
-// under DIR, which must exist.
+// under DIR, which must exist. -rename, run in the root of a core-like git repo,
+// rewrites the Go module path to identifiers.go_module (no development value) in
+// go.mod and in the tracked .go files outside product/.
 package main
 
 import (
@@ -32,11 +35,39 @@ var templates embed.FS
 func main() {
 	repo := flag.String("repo", "", "core, cloud, apps or product")
 	out := flag.String("out", "", "existing directory to write into")
+	renameFlag := flag.Bool("rename", false, "rewrite the Go module path from identifiers.go_module")
 	flag.Parse()
-	if err := run(*repo, *out, flag.Args()); err != nil {
+	var err error
+	switch {
+	case *renameFlag && (flag.NFlag() > 1 || flag.NArg() > 0):
+		err = fmt.Errorf("-rename takes no other flag or argument")
+	case *renameFlag:
+		err = renameModule()
+	default:
+		err = run(*repo, *out, flag.Args())
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "gen:", err)
 		os.Exit(1)
 	}
+}
+
+// readProduct parses product.json from product/product.json when that file exists,
+// otherwise from ./product.json. It returns the path it read.
+func readProduct() (*product.Product, string, error) {
+	path := "product.json"
+	if _, err := os.Stat(filepath.Join("product", "product.json")); err == nil {
+		path = filepath.Join("product", "product.json")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, "", err
+	}
+	p, err := product.Parse(data)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: %w", path, err)
+	}
+	return p, path, nil
 }
 
 func run(repo, out string, args []string) error {
@@ -50,17 +81,9 @@ func run(repo, out string, args []string) error {
 	if out == "" {
 		return fmt.Errorf("-out is required")
 	}
-	path := "product.json"
-	if _, err := os.Stat(filepath.Join("product", "product.json")); err == nil {
-		path = filepath.Join("product", "product.json")
-	}
-	data, err := os.ReadFile(path)
+	p, path, err := readProduct()
 	if err != nil {
 		return err
-	}
-	p, err := product.Parse(data)
-	if err != nil {
-		return fmt.Errorf("%s: %w", path, err)
 	}
 	if err := checkText(reflect.ValueOf(p), ""); err != nil {
 		return fmt.Errorf("%s: %w", path, err)

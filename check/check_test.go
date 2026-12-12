@@ -164,10 +164,21 @@ func setup(t *testing.T, layout string, doc []byte) (dir, snap string) {
 	return dir, filepath.Join(d, snapshotName)
 }
 
-var wantNulls = []string{
+// fixtureNulls are the nulls of testdata/with_nulls.json, the whole null set of product.json before
+// identifiers.go_module and identifiers.github_org were committed (slice R01).
+var fixtureNulls = []string{
 	"domain", "legal_entity", "legal_address", "support_email", "security_email",
 	"identifiers.apple_bundle_id", "identifiers.apple_team_id", "identifiers.android_application_id",
 	"identifiers.go_module", "identifiers.github_org", "identifiers.firebase_project_id",
+	"plans[0].price_monthly", "plans[0].price_yearly", "plans[1].price_monthly", "plans[1].price_yearly",
+}
+
+// wantNulls are the nulls the committed product.json still has: the fixture set without the two identifiers
+// that R01 sets (Q-18).
+var wantNulls = []string{
+	"domain", "legal_entity", "legal_address", "support_email", "security_email",
+	"identifiers.apple_bundle_id", "identifiers.apple_team_id", "identifiers.android_application_id",
+	"identifiers.firebase_project_id",
 	"plans[0].price_monthly", "plans[0].price_yearly", "plans[1].price_monthly", "plans[1].price_yearly",
 }
 
@@ -176,12 +187,69 @@ func TestF01_A3_CommittedFile_ReleaseListsEveryNull(t *testing.T) {
 	if r.code == 0 {
 		t.Fatalf("--release on the committed file must exit non-zero; stderr:\n%s", r.stderr)
 	}
-	if got := withPrefix(r.stderr, "null: "); !reflect.DeepEqual(got, wantNulls) {
+	got := withPrefix(r.stderr, "null: ")
+	if len(got) != 13 {
+		t.Errorf("want exactly 13 null lines, got %d: %q", len(got), got)
+	}
+	for _, n := range got {
+		if n == "identifiers.go_module" || n == "identifiers.github_org" {
+			t.Errorf("%s is set in the committed file and must not be listed", n)
+		}
+	}
+	if !reflect.DeepEqual(got, wantNulls) {
 		t.Fatalf("null lines\n got: %q\nwant: %q\nstderr:\n%s", got, wantNulls, r.stderr)
 	}
 	if exists(filepath.Join("..", snapshotName)) {
 		t.Error("an unpublished product must not get a snapshot")
 	}
+}
+
+// Q-18 (D-46): the committed file sets identifiers.github_org and identifiers.go_module, typed nowhere else.
+// Every expected string is built from the committed file at run time.
+func TestF01_Q18_CommittedIdentifiers(t *testing.T) {
+	doc, err := os.ReadFile(filepath.Join("..", "product.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p struct {
+		Slug        string `json:"slug"`
+		Identifiers struct {
+			Published bool    `json:"published"`
+			GoModule  *string `json:"go_module"`
+			GitHubOrg *string `json:"github_org"`
+		} `json:"identifiers"`
+	}
+	if err := json.Unmarshal(doc, &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Identifiers.Published {
+		t.Error("identifiers.published must stay false")
+	}
+	if p.Identifiers.GoModule == nil || p.Identifiers.GitHubOrg == nil {
+		t.Fatalf("identifiers.go_module and identifiers.github_org must both be set, got go_module=%v github_org=%v",
+			p.Identifiers.GoModule, p.Identifiers.GitHubOrg)
+	}
+	mod, org := *p.Identifiers.GoModule, *p.Identifiers.GitHubOrg
+	if want := "github.com/" + org + "/" + p.Slug; mod != want {
+		t.Errorf("identifiers.go_module = %q, want %q (github.com/<github_org>/<slug>, no /v2, no .git)", mod, want)
+	}
+
+	// The four repo URL masks derive from these two values: the committed file itself masks them.
+	var urls []string
+	for _, repo := range []string{"", "-apps", "-cloud", "-product"} {
+		u := "github.com/" + org + "/" + p.Slug + repo
+		urls = append(urls, "https://"+u, "https://"+u+".git")
+	}
+	dir := mkRepoDoc(t, doc, map[string]string{
+		"go.mod":                   "module " + mod + "\n\ngo 1.27.4\n",
+		"cmd/x/main.go":            "package main\n\nimport _ \"" + mod + "/internal/brand\"\n",
+		"README.md":                strings.Join(urls, "\n") + "\n",
+		".github/workflows/ci.yml": "steps:\n  - run: echo " + urls[0] + "\n",
+	})
+	wantHits(t, scan(t, dir))
+	// The mask is not a blanket: a bare slug next to them still fails.
+	dir = mkRepoDoc(t, doc, map[string]string{"go.mod": "module " + mod + "\n// " + p.Slug + "\n"})
+	wantHits(t, scan(t, dir), hit("go.mod", 2, p.Slug))
 }
 
 func TestF01_A3_CommittedFile_NoReleaseExitsZero(t *testing.T) {
@@ -200,8 +268,8 @@ func TestF01_A3_NullsListedFromFixture(t *testing.T) {
 	if r.code == 0 {
 		t.Fatal("--release with nulls must exit non-zero")
 	}
-	if got := withPrefix(r.stderr, "null: "); !reflect.DeepEqual(got, wantNulls) {
-		t.Fatalf("null lines\n got: %q\nwant: %q", got, wantNulls)
+	if got := withPrefix(r.stderr, "null: "); !reflect.DeepEqual(got, fixtureNulls) {
+		t.Fatalf("null lines\n got: %q\nwant: %q", got, fixtureNulls)
 	}
 	// A single null is reported on its own.
 	dir, _ = setup(t, "root", fixture(t, "complete.json", func(m map[string]any) {
@@ -239,8 +307,8 @@ func TestF01_A3_RootResolution_ProductSubdir(t *testing.T) {
 	if r.code == 0 {
 		t.Fatal("--release must read ./product/product.json and fail on its nulls")
 	}
-	if got := withPrefix(r.stderr, "null: "); !reflect.DeepEqual(got, wantNulls) {
-		t.Fatalf("null lines\n got: %q\nwant: %q", got, wantNulls)
+	if got := withPrefix(r.stderr, "null: "); !reflect.DeepEqual(got, fixtureNulls) {
+		t.Fatalf("null lines\n got: %q\nwant: %q", got, fixtureNulls)
 	}
 	if r := run(t, dir); r.code != 0 {
 		t.Fatalf("without --release the nulls are fine, exit %d; stderr:\n%s", r.code, r.stderr)
@@ -481,7 +549,7 @@ func TestF01_E1_Unpublished_ConflictingSnapshot_Ignored(t *testing.T) {
 		wantNulls []string
 	}{
 		{"no nulls", fixture(t, "complete.json", nil), true, nil},
-		{"with nulls", fixture(t, "with_nulls.json", nil), false, wantNulls},
+		{"with nulls", fixture(t, "with_nulls.json", nil), false, fixtureNulls},
 	}
 	for _, layout := range layouts {
 		for _, c := range cases {

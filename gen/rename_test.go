@@ -354,14 +354,65 @@ func TestF01_P4_Rename_NullGoModuleFails(t *testing.T) {
 	rnControl(t)
 	for _, place := range []string{"product/product.json", "product.json"} {
 		t.Run(place, func(t *testing.T) {
-			// The committed file has a null go_module and the dev value (A-06) equals the old path here,
-			// so a rename that used Dev() would exit 0 instead of failing.
-			files := append(rnCore(t), rnFile{path: place, content: string(committed(t))})
+			// The committed file sets go_module since R01, so the null is made here. The dev value (A-06)
+			// equals the old path of rnCore, so a rename that used Dev() would exit 0 instead of failing.
+			files := append(rnCore(t), rnFile{path: place, content: string(rnDoc(t, nil))})
 			dir := rnRepo(t, files)
 			before := rnSnap(t, dir)
 			r := rnRun(t, dir, "-rename")
+			if r.code != 1 {
+				t.Errorf("exit %d, want 1", r.code)
+			}
 			rnWantErr(t, r, "identifiers.go_module")
 			rnSame(t, "null go_module", before, rnSnap(t, dir))
+		})
+	}
+}
+
+// The committed product.json carries identifiers.go_module (R01, Q-18): a rename with it rewrites go.mod and the
+// quoted imports of the core-like tree, the module still builds, and a second run changes nothing. The expected
+// path is read from the committed file; no module path is written in this test.
+func TestF01_P4_Rename_CommittedGoModuleRenames(t *testing.T) {
+	rnControl(t)
+	want := committedProduct(t).Identifiers.GoModule
+	if want == nil {
+		t.Fatal("the committed product.json has a null identifiers.go_module")
+	}
+	for _, place := range []string{"product/product.json", "product.json"} {
+		t.Run(place, func(t *testing.T) {
+			dir := rnRepo(t, append(rnCore(t), rnFile{path: place, content: string(committed(t))}))
+			before := rnSnap(t, dir)
+			if r := rnRun(t, dir, "-rename"); r.code != 0 {
+				t.Fatalf("gen -rename exited %d: %s", r.code, strings.TrimSpace(r.stderr))
+			}
+			after := rnSnap(t, dir)
+			rnWantChanged(t, before, after, rnBaseChanged)
+			if got, w := rnReadFile(t, dir, "go.mod"), "module "+*want+"\n\ngo "+rnGoVersion(t)+"\n"; got != w {
+				t.Errorf("go.mod = %q, want %q", got, w)
+			}
+			for _, p := range rnTrackedGo(t, dir) {
+				if strings.HasPrefix(p, "product/") {
+					continue
+				}
+				src := rnReadFile(t, dir, p)
+				if strings.Contains(src, rnOld) {
+					t.Errorf("%s still contains the old module path", p)
+				}
+				if strings.Contains(src, "internal/brand") && !strings.Contains(src, `"`+*want+`/internal/brand"`) {
+					t.Errorf("%s does not import %s/internal/brand", p, *want)
+				}
+			}
+			rnGo(t, dir, "build", "./...")
+			rnGo(t, dir, "vet", "./...")
+			rnGo(t, dir, "test", "./...")
+			if got := strings.TrimSpace(rnGo(t, dir, "list", "-f", "{{.ImportPath}}", "./internal/brand")); got != *want+"/internal/brand" {
+				t.Errorf("import path after = %q, want %q", got, *want+"/internal/brand")
+			}
+			// A second run has nothing left to do.
+			if r := rnRun(t, dir, "-rename"); r.code != 0 {
+				t.Fatalf("second run exited %d: %s", r.code, strings.TrimSpace(r.stderr))
+			}
+			rnSame(t, "second run", after, rnSnap(t, dir))
 		})
 	}
 }

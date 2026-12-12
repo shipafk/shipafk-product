@@ -10,7 +10,7 @@
   "security_email": null,
   "identifiers": {
     "apple_bundle_id": null, "apple_team_id": null, "android_application_id": null,
-    "url_scheme": "shipafk", "go_module": null, "github_org": null, "firebase_project_id": null,
+    "url_scheme": "shipafk", "go_module": "github.com/shipafk/shipafk", "github_org": "shipafk", "firebase_project_id": null,
     "published": false
   },
   "hosts": {"api": "api", "relay": "relay", "push": "push", "docs": "docs", "links": "go", "downloads": "downloads"},

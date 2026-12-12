@@ -421,6 +421,8 @@ func TestF01_A1_RenameLeavesNoBrand(t *testing.T) {
 	doc := variant(t, func(m map[string]any) {
 		m["name"], m["slug"] = "Zephyr", "zephyr"
 		ids(m)["url_scheme"] = "zephyr"
+		// The GitHub org is part of the identity too: the core release URLs carry it.
+		ids(m)["github_org"] = "zephyr-labs"
 	})
 	want := brandValues("Zephyr", "zephyr", "zephyr", orig.Tagline, devDomain, devSupport, devSecurity)
 	for repo, files := range genAll(t, doc) {

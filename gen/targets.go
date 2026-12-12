@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -39,6 +40,12 @@ var targets = map[string][]target{
 // constant is one brand string. Swift uses Key as its name.
 type constant struct{ Key, GoName, KtName, Value string }
 
+// coreConst is one Go constant emitted into the core brand_gen.go only. Value is a string or an int.
+type coreConst struct {
+	Name, Doc string
+	Value     any
+}
+
 type plan struct {
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
@@ -64,6 +71,7 @@ type view struct {
 	Support, BundleID, TeamID, AndroidID, URLScheme string
 	Consts                                          []constant
 	Cloud                                           bool
+	CoreConsts                                      []coreConst
 	Currency, PriceNotSet                           string
 	Plans                                           []plan
 	Regions                                         []region
@@ -106,6 +114,9 @@ func newView(p *product.Product, repo string) view {
 			{"prologuePrefix", "ProloguePrefix", "PROLOGUE_PREFIX", slug + "/1"},
 			{"approvalStatus", "ApprovalStatus", "APPROVAL_STATUS", "Waiting for approval in " + name},
 		},
+	}
+	if repo == "core" {
+		v.CoreConsts = coreConsts(p)
 	}
 	if repo == "cloud" {
 		v.Cloud = true
@@ -153,4 +164,28 @@ func checkXcconfig(v view) error {
 		}
 	}
 	return nil
+}
+
+// coreConsts are the names the core registers with the operating system, its default endpoints and
+// the self-hosted relay allowance, all derived from product.json fields. p is after Dev.
+func coreConsts(p *product.Product) []coreConst {
+	slug, domain, org := p.Slug, *p.Domain, *p.Identifiers.GitHubOrg
+	labels := strings.Split(domain, ".")
+	slices.Reverse(labels)
+	pipe := `\\.\pipe\` + slug
+	return []coreConst{
+		{"SystemdUnit", "is the systemd user unit name.", slug + ".service"},
+		{"LaunchAgentLabel", "is the macOS LaunchAgent label: the reversed domain, then the daemon binary.", strings.Join(labels, ".") + "." + slug + "d"},
+		{"ScheduledTaskName", "is the Windows logon Scheduled Task name.", slug + "d"},
+		{"WindowsServiceName", "is the Windows Service name, for the optional service mode.", slug + "d"},
+		{"CtlPipe", "is the Windows named pipe of the control channel; the platform code adds the user.", pipe + "-ctl"},
+		{"HookPipe", "is the Windows named pipe of the hook endpoint; the platform code adds the user.", pipe + "-hook"},
+		{"KeychainLabel", "is the macOS Keychain item label of the master key.", slug + "-master-key"},
+		{"DefaultRelayURL", "is the relay used when none is configured.", "wss://" + p.Hosts.Relay + "." + domain},
+		{"PushGatewayURL", "is the push gateway.", "https://" + p.Hosts.Push + "." + domain},
+		{"ReleaseAPIURL", "is the GitHub API URL of the latest release of the core repo.", "https://api.github.com/repos/" + org + "/" + slug + "/releases/latest"},
+		{"ReleaseDownloadURL", "is the base URL of the release downloads: append /<tag>/<file>.", "https://github.com/" + org + "/" + slug + "/releases/download"},
+		{"SelfHostRelayFreeGBMonth", "is the monthly traffic a self-hosted relay serves unthrottled, in GB.", p.SelfHostRelay.FreeGBMonth},
+		{"SelfHostRelayThrottleKbps", "is the speed limit of a self-hosted relay past that traffic, in kbit/s.", p.SelfHostRelay.ThrottleKbps},
+	}
 }

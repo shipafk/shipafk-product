@@ -8,7 +8,15 @@ const (
 	{{.GoName}} = {{printf "%q" .Value}}
 {{- end}}
 )
-{{if .Cloud}}
+{{if .CoreConsts}}
+const (
+{{- range .CoreConsts}}
+	// {{.Name}} {{.Doc}}
+	{{.Name}} = {{printf "%#v" .Value}}
+{{- end}}
+)
+{{end}}
+{{- if .Cloud}}
 const (
 	Currency    = {{printf "%q" .Currency}}
 	PriceNotSet = {{printf "%q" .PriceNotSet}}

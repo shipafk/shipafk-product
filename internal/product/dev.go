@@ -24,6 +24,9 @@ func (p *Product) Dev() *Product {
 	id.GoModule = orDev(src.GoModule, "example.invalid/core")
 	id.GitHubOrg = orDev(src.GitHubOrg, "example-invalid")
 	id.FirebaseProjectID = orDev(src.FirebaseProjectID, "example-invalid")
+	// A release key has no development value: it stays nil, and the outputs built without one refuse
+	// to install or update.
+	c.ReleasePublicKey = clone(p.ReleasePublicKey)
 	c.Plans = slices.Clone(p.Plans)
 	for i := range c.Plans {
 		c.Plans[i].PriceMonthly = clone(c.Plans[i].PriceMonthly)

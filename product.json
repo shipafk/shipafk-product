@@ -25,5 +25,6 @@
     {"id": "iad", "label": "US East"}, {"id": "fra", "label": "Europe (Frankfurt)"}, {"id": "sin", "label": "Asia (Singapore)"}
   ],
   "self_host_relay": {"free_gb_month": 5, "throttle_kbps": 256},
-  "idle_stop_minutes": 15
+  "idle_stop_minutes": 15,
+  "release_public_key": null
 }

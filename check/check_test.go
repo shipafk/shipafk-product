@@ -174,12 +174,13 @@ var fixtureNulls = []string{
 }
 
 // wantNulls are the nulls the committed product.json still has: the fixture set without the two identifiers
-// that R01 sets (Q-18).
+// that R01 sets (Q-18), plus the top-level release_public_key that S03b adds (D-48).
 var wantNulls = []string{
 	"domain", "legal_entity", "legal_address", "support_email", "security_email",
 	"identifiers.apple_bundle_id", "identifiers.apple_team_id", "identifiers.android_application_id",
 	"identifiers.firebase_project_id",
 	"plans[0].price_monthly", "plans[0].price_yearly", "plans[1].price_monthly", "plans[1].price_yearly",
+	"release_public_key",
 }
 
 func TestF01_A3_CommittedFile_ReleaseListsEveryNull(t *testing.T) {
@@ -188,8 +189,8 @@ func TestF01_A3_CommittedFile_ReleaseListsEveryNull(t *testing.T) {
 		t.Fatalf("--release on the committed file must exit non-zero; stderr:\n%s", r.stderr)
 	}
 	got := withPrefix(r.stderr, "null: ")
-	if len(got) != 13 {
-		t.Errorf("want exactly 13 null lines, got %d: %q", len(got), got)
+	if len(got) != 14 {
+		t.Errorf("want exactly 14 null lines, got %d: %q", len(got), got)
 	}
 	for _, n := range got {
 		if n == "identifiers.go_module" || n == "identifiers.github_org" {

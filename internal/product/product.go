@@ -3,6 +3,8 @@ package product
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -26,6 +28,10 @@ type Product struct {
 	Regions       []Region      `json:"regions"`
 	SelfHostRelay SelfHostRelay `json:"self_host_relay"`
 	IdleStopMin   int           `json:"idle_stop_minutes"`
+	// ReleasePublicKey is the standard Base64 (padded) of the raw 32-byte Ed25519 public key that
+	// verifies release signatures (D-48). It is top level, not an identifier, so publishing does
+	// not lock it and the key can rotate.
+	ReleasePublicKey *string `json:"release_public_key"`
 }
 
 type Identifiers struct {
@@ -99,6 +105,12 @@ func Parse(data []byte) (*Product, error) {
 	}
 	if !slugRE.MatchString(p.Slug) {
 		return nil, fmt.Errorf("slug %q must match %s", p.Slug, slugRE)
+	}
+	if k := p.ReleasePublicKey; k != nil {
+		raw, err := base64.StdEncoding.DecodeString(*k)
+		if err != nil || len(raw) != ed25519.PublicKeySize || base64.StdEncoding.EncodeToString(raw) != *k {
+			return nil, fmt.Errorf("release_public_key must be the padded standard Base64 of a %d-byte Ed25519 public key", ed25519.PublicKeySize)
+		}
 	}
 	seen := map[string]bool{}
 	for _, pl := range p.Plans {

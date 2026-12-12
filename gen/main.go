@@ -1,11 +1,13 @@
 // Command gen renders the brand outputs of one repo from product.json:
 //
-//	gen -repo core|cloud|apps|product -out DIR
+//	gen -repo core|cloud|apps|product -out DIR [-verifier-sums FILE]
 //	gen -rename
 //
 // product.json is read from product/product.json when that file exists, otherwise
 // from product.json. Null values take their development value. Outputs are written
-// under DIR, which must exist. -rename, run in the root of a core-like git repo,
+// under DIR, which must exist. -verifier-sums (core only, used by the release process) names a
+// sha256sum-style list of the six verifier binaries whose SHA-256 the installers pin; without it
+// the installers refuse to run. -rename, run in the root of a core-like git repo,
 // rewrites the Go module path to identifiers.go_module (no development value) in
 // go.mod and in the tracked .go files outside product/.
 package main
@@ -35,6 +37,7 @@ var templates embed.FS
 func main() {
 	repo := flag.String("repo", "", "core, cloud, apps or product")
 	out := flag.String("out", "", "existing directory to write into")
+	sums := flag.String("verifier-sums", "", "core only: sha256sum-style `FILE` of the verifier binaries the installers pin")
 	renameFlag := flag.Bool("rename", false, "rewrite the Go module path from identifiers.go_module")
 	flag.Parse()
 	var err error
@@ -44,7 +47,7 @@ func main() {
 	case *renameFlag:
 		err = renameModule()
 	default:
-		err = run(*repo, *out, flag.Args())
+		err = run(*repo, *out, *sums, flag.Args())
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "gen:", err)
@@ -70,7 +73,7 @@ func readProduct() (*product.Product, string, error) {
 	return p, path, nil
 }
 
-func run(repo, out string, args []string) error {
+func run(repo, out, sums string, args []string) error {
 	if len(args) > 0 {
 		return fmt.Errorf("unexpected argument %q", args[0])
 	}
@@ -81,6 +84,9 @@ func run(repo, out string, args []string) error {
 	if out == "" {
 		return fmt.Errorf("-out is required")
 	}
+	if sums != "" && repo != "core" {
+		return fmt.Errorf("-verifier-sums is for -repo core only")
+	}
 	p, path, err := readProduct()
 	if err != nil {
 		return err
@@ -89,6 +95,11 @@ func run(repo, out string, args []string) error {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	v := newView(p.Dev(), repo)
+	if sums != "" {
+		if v.Install.Pins, err = readPins(sums, v.Install.CLI); err != nil {
+			return err
+		}
+	}
 	if repo == "apps" {
 		if err := checkXcconfig(v); err != nil {
 			return err
@@ -213,6 +224,13 @@ var funcs = template.FuncMap{
 			}
 		}
 		return b.String()
+	},
+	// sh quotes s for a POSIX shell: single quotes, each ' written as '\''.
+	"sh": func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" },
+	// ps quotes s for PowerShell: single quotes, each single-quote character doubled. PowerShell also
+	// reads U+2018 to U+201B as single quotes.
+	"ps": func(s string) string {
+		return "'" + strings.NewReplacer("'", "''", "\u2018", "\u2018\u2018", "\u2019", "\u2019\u2019", "\u201a", "\u201a\u201a", "\u201b", "\u201b\u201b").Replace(s) + "'"
 	},
 	// dot ends a sentence: s with one period added unless it already ends in one.
 	"dot": func(s string) string {

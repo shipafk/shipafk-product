@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -17,6 +19,9 @@ var targets = map[string][]target{
 		{"internal/brand/brand_gen.go", "brand.go.tmpl"},
 		{"LICENSE", "license.tmpl"},
 		{"CLA.md", "cla.md.tmpl"},
+		{"install/install.sh", "install.sh.tmpl"},
+		{"install/install.ps1", "install.ps1.tmpl"},
+		{"README.md", "readme.md.tmpl"},
 	},
 	"cloud": {
 		{"internal/brand/brand_gen.go", "brand.go.tmpl"},
@@ -75,6 +80,16 @@ type view struct {
 	Currency, PriceNotSet                           string
 	Plans                                           []plan
 	Regions                                         []region
+	Install                                         install
+}
+
+// install is what the core installers and README need. Key is empty in development builds and
+// a pin is empty unless gen ran with -verifier-sums: the installers then refuse to run.
+type install struct {
+	Name, Tagline, CLI, Daemon     string
+	APIURL, DownloadURL, LatestURL string
+	Key                            string
+	Pins                           map[string]string // "<os>/<arch>" -> SHA-256 hex of the verifier
 }
 
 // newView expects p after Dev, so no pointer is nil.
@@ -117,6 +132,15 @@ func newView(p *product.Product, repo string) view {
 	}
 	if repo == "core" {
 		v.CoreConsts = coreConsts(p)
+		repoURL := "https://github.com/" + *id.GitHubOrg + "/" + slug
+		v.Install = install{
+			Name: name, Tagline: p.Tagline, CLI: slug, Daemon: slug + "d",
+			APIURL:      "https://api.github.com/repos/" + *id.GitHubOrg + "/" + slug + "/releases/latest",
+			DownloadURL: repoURL + "/releases/download",
+			LatestURL:   repoURL + "/releases/latest/download",
+			Key:         releaseKey(p),
+			Pins:        map[string]string{},
+		}
 	}
 	if repo == "cloud" {
 		v.Cloud = true
@@ -185,7 +209,66 @@ func coreConsts(p *product.Product) []coreConst {
 		{"PushGatewayURL", "is the push gateway.", "https://" + p.Hosts.Push + "." + domain},
 		{"ReleaseAPIURL", "is the GitHub API URL of the latest release of the core repo.", "https://api.github.com/repos/" + org + "/" + slug + "/releases/latest"},
 		{"ReleaseDownloadURL", "is the base URL of the release downloads: append /<tag>/<file>.", "https://github.com/" + org + "/" + slug + "/releases/download"},
+		{"ReleasePublicKey", "is the Base64 Ed25519 key that verifies a release's signed SHA256SUMS; empty when product.json has none, and then nothing installs or updates.", releaseKey(p)},
 		{"SelfHostRelayFreeGBMonth", "is the monthly traffic a self-hosted relay serves unthrottled, in GB.", p.SelfHostRelay.FreeGBMonth},
 		{"SelfHostRelayThrottleKbps", "is the speed limit of a self-hosted relay past that traffic, in kbit/s.", p.SelfHostRelay.ThrottleKbps},
 	}
+}
+
+// releaseKey is the release public key, or "" when product.json has none (development builds).
+func releaseKey(p *product.Product) string {
+	if p.ReleasePublicKey == nil {
+		return ""
+	}
+	return *p.ReleasePublicKey
+}
+
+// verifierPairs are the OS and architecture pairs a release ships the static verifier for.
+var verifierPairs = []string{"darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64", "windows/arm64"}
+
+// verifierName is the release file name of the verifier for pair: <cli>-verify_<os>_<arch>, plus
+// .exe on Windows.
+func verifierName(cli, pair string) string {
+	goos, arch, _ := strings.Cut(pair, "/")
+	n := cli + "-verify_" + goos + "_" + arch
+	if goos == "windows" {
+		n += ".exe"
+	}
+	return n
+}
+
+var sumLine = regexp.MustCompile(`^([0-9a-f]{64})  (\S+)$`)
+
+// readPins reads a sha256sum-style file, "<64 lowercase hex>  <file name>" per line, that must list
+// the verifier of every pair in verifierPairs exactly once and nothing else. It fails closed.
+func readPins(path, cli string) (map[string]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	byName := map[string]string{}
+	for _, pair := range verifierPairs {
+		byName[verifierName(cli, pair)] = pair
+	}
+	pins := map[string]string{}
+	for i, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		m := sumLine.FindStringSubmatch(line)
+		if m == nil {
+			return nil, fmt.Errorf("%s:%d: want \"<64 lowercase hex>  <file name>\"", path, i+1)
+		}
+		pair, ok := byName[m[2]]
+		if !ok {
+			return nil, fmt.Errorf("%s:%d: %q is not a verifier file name", path, i+1, m[2])
+		}
+		if _, dup := pins[pair]; dup {
+			return nil, fmt.Errorf("%s:%d: %q is listed twice", path, i+1, m[2])
+		}
+		pins[pair] = m[1]
+	}
+	for _, pair := range verifierPairs {
+		if pins[pair] == "" {
+			return nil, fmt.Errorf("%s: no SHA-256 for %s", path, verifierName(cli, pair))
+		}
+	}
+	return pins, nil
 }

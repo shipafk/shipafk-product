@@ -445,6 +445,8 @@ func TestF01_P2_Footer_NoDoublePeriod(t *testing.T) {
 			doc := variant(t, func(m map[string]any) {
 				if c.entity != nil {
 					m["legal_entity"] = *c.entity
+				} else {
+					m["legal_entity"] = nil
 				}
 				if c.address != nil {
 					m["legal_address"] = *c.address

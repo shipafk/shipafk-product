@@ -714,7 +714,7 @@ func TestF01_P2_License_BlockAndVerbatimBody(t *testing.T) {
 		{"set entity", "product", "Zephyr Labs GmbH", true},
 	} {
 		t.Run(c.repo+"/"+c.label, func(t *testing.T) {
-			doc := committed(t)
+			doc := variant(t, func(m map[string]any) { m["legal_entity"] = nil })
 			if c.set {
 				doc = variant(t, func(m map[string]any) { m["legal_entity"] = c.entity })
 			}
@@ -780,7 +780,9 @@ func TestF01_P2_LegalEntityLines_CLAAndFooter(t *testing.T) {
 		doc    func() []byte
 		entity string
 	}{
-		{"null entity", func() []byte { return committed(t) }, devEntity},
+		{"null entity", func() []byte {
+			return variant(t, func(m map[string]any) { m["legal_entity"] = nil })
+		}, devEntity},
 		{"set entity", func() []byte {
 			return variant(t, func(m map[string]any) { m["legal_entity"] = "Acme Labs GmbH" })
 		}, "Acme Labs GmbH"},

@@ -456,6 +456,92 @@ func TestF01_P2_ProductRepoLicenseIsGenerated(t *testing.T) {
 	}
 }
 
+// ---- the CLA (M10-S3) ----
+
+// Given the committed product.json and a product with another entity, the CLA names the entity,
+// has clauses 1 to 8 in order, carries one derivation line and keeps no placeholder sentence.
+func TestM10S3_CLA_EntityEightClausesAndOneDerivationLine(t *testing.T) {
+	p := committedProduct(t)
+	if p.LegalEntity == nil {
+		t.Fatal("the committed product.json must set legal_entity")
+	}
+	const foundation = "Apache Software Foundation"
+	heading := regexp.MustCompile(`(?m)^## ([0-9]+)\. \S`)
+	for _, c := range []struct {
+		label, entity string
+		doc           []byte
+	}{
+		{"committed", *p.LegalEntity, committed(t)},
+		{"another entity", "Zephyr Labs GmbH", variant(t, func(m map[string]any) { m["legal_entity"] = "Zephyr Labs GmbH" })},
+	} {
+		t.Run(c.label, func(t *testing.T) {
+			cla := string(gen(t, c.doc, "core")["CLA.md"])
+			for _, want := range []string{
+				"\nLegal entity: " + c.entity + "\n",
+				"between You and " + c.entity + ` (the "Licensee")`,
+				"core repository (`" + p.Slug + "`)",
+				"product repository (`" + p.Slug + "-product`)",
+				"You keep the copyright",
+				"relicense",
+				"proprietary",
+			} {
+				if !strings.Contains(cla, want) {
+					t.Errorf("CLA.md does not contain %q", want)
+				}
+			}
+			var numbers []string
+			for _, m := range heading.FindAllStringSubmatch(cla, -1) {
+				numbers = append(numbers, m[1])
+			}
+			if got := strings.Join(numbers, ","); got != "1,2,3,4,5,6,7,8" {
+				t.Errorf("clause numbers = %q, want 1 to 8", got)
+			}
+			var derived []string
+			for _, line := range strings.Split(cla, "\n") {
+				if strings.Contains(line, "Apache") || strings.Contains(line, "ASF") {
+					derived = append(derived, line)
+				}
+			}
+			if len(derived) != 1 || strings.Count(derived[0], foundation) != 1 || !strings.Contains(derived[0], "derived from") {
+				t.Errorf("lines naming the foundation = %q, want exactly the derivation line", derived)
+			}
+			low := strings.ToLower(cla)
+			for _, bad := range []string{"placeholder", "pending legal review", "must be replaced"} {
+				if strings.Contains(low, bad) {
+					t.Errorf("CLA.md still says %q", bad)
+				}
+			}
+		})
+	}
+}
+
+// A null legal_entity still renders the development text, and check --release still refuses it.
+func TestM10S3_CLA_NullEntity_DevTextAndReleaseCheckFails(t *testing.T) {
+	doc := variant(t, func(m map[string]any) { m["legal_entity"] = nil })
+	cla := string(gen(t, doc, "core")["CLA.md"])
+	if !strings.Contains(cla, "\nLegal entity: "+devEntity+"\n") {
+		t.Errorf("CLA.md does not carry %q", devEntity)
+	}
+
+	bin := filepath.Join(t.TempDir(), "check")
+	if out, err := exec.Command("go", "build", "-o", bin, "../check").CombinedOutput(); err != nil {
+		t.Fatalf("build check: %v\n%s", err, out)
+	}
+	work := t.TempDir()
+	write(t, filepath.Join(work, "product.json"), doc)
+	cmd := exec.Command(bin, "--release")
+	cmd.Dir = work
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	var ee *exec.ExitError
+	if err := cmd.Run(); !errors.As(err, &ee) {
+		t.Fatalf("check --release: err = %v, want a non-zero exit", err)
+	}
+	if !strings.Contains("\n"+stderr.String(), "\nnull: legal_entity\n") {
+		t.Errorf("check --release does not list legal_entity:\n%s", stderr.String())
+	}
+}
+
 // ---- command line ----
 
 // control proves the command line works with a valid product, so a failure test below

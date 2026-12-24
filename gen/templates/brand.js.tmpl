@@ -7,6 +7,7 @@ const brand = {
 {{- if .Cloud}},
   "currency": {{json .Currency}},
   "priceNotSet": {{json .PriceNotSet}},
+  "idleStopMinutes": {{json .IdleStopMinutes}},
   "plans": {{json .Plans}},
   "regions": {{json .Regions}}
 {{- end}}

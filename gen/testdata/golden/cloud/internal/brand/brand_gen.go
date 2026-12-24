@@ -29,6 +29,12 @@ const (
 const (
 	Currency    = "USD"
 	PriceNotSet = "Price not set"
+	// DefaultRelayURL is the first relay used when none is configured.
+	DefaultRelayURL = "wss://relay.example.invalid"
+	// SecondRelayURL is the second relay used when none is configured.
+	SecondRelayURL = "wss://relay2.example.invalid"
+	// SelfHostRelayFreeGBMonth is the monthly traffic a self-hosted relay serves unthrottled, in GB.
+	SelfHostRelayFreeGBMonth = 5
 )
 
 // Plan is one hosted plan. A nil price is not set yet.

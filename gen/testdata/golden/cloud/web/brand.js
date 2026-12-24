@@ -23,6 +23,7 @@ const brand = {
   "approvalStatus": "Waiting for approval in ShipAFK",
   "currency": "USD",
   "priceNotSet": "Price not set",
+  "idleStopMinutes": 15,
   "plans": [
     {
       "id": "solo",

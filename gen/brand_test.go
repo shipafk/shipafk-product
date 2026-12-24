@@ -40,6 +40,9 @@ package main_test
 //	JS:  brand.currency "USD"; brand.priceNotSet "Price not set"; brand.plans[] objects with
 //	     id, name, cpuKind, cpus, memoryMb, volumeGb, relayGbMonth, priceMonthly, priceYearly
 //	     (a JSON number, or an explicit null); brand.regions[] with id, label.
+//	     brand.idleStopMinutes is idle_stop_minutes as a JSON number; the apps' brand.js and the
+//	     Go files do not have it.
+//	The relay addresses and the relay allowance of the cloud's Go file are in core_names_test.go.
 //
 // apple/Brand.xcconfig: `KEY = value` lines: BRAND_NAME, BRAND_BUNDLE_ID, BRAND_TEAM_ID, BRAND_URL_SCHEME.
 // android/brand.properties: `key=value` lines: brand.name, brand.applicationId, brand.urlScheme.
@@ -628,6 +631,35 @@ func TestF01_P2_CloudCarriesPlansRegionsCurrency(t *testing.T) {
 		if pro[k] != v {
 			t.Errorf("JS plans[1].%s = %v, want %v", k, pro[k], v)
 		}
+	}
+}
+
+// The idle time of a hosted server reaches the website only.
+func TestM35S10_IdleStopMinutesInCloudJSOnly(t *testing.T) {
+	for _, c := range []struct {
+		label string
+		doc   []byte
+		want  float64
+	}{
+		{"committed", committed(t), float64(committedProduct(t).IdleStopMin)},
+		{"changed", variant(t, func(m map[string]any) { m["idle_stop_minutes"] = 42 }), 42},
+		{"zero", variant(t, func(m map[string]any) { m["idle_stop_minutes"] = 0 }), 0},
+	} {
+		t.Run(c.label, func(t *testing.T) {
+			files := genAll(t, c.doc)
+			js := jsBrand(t, files["cloud"]["web/brand.js"])
+			if got, ok := js["idleStopMinutes"].(float64); !ok || got != c.want {
+				t.Errorf("cloud idleStopMinutes = %v, want the number %v", js["idleStopMinutes"], c.want)
+			}
+			if v, ok := jsBrand(t, files["apps"]["design/brand.js"])["idleStopMinutes"]; ok {
+				t.Errorf("apps brand.js has idleStopMinutes = %v", v)
+			}
+			for _, repo := range []string{"core", "cloud"} {
+				if strings.Contains(strings.ToLower(string(files[repo][goBrand])), "idlestop") {
+					t.Errorf("%s Go file carries the idle time", repo)
+				}
+			}
+		})
 	}
 }
 

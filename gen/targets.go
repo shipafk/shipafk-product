@@ -45,7 +45,8 @@ var targets = map[string][]target{
 // constant is one brand string. Swift uses Key as its name.
 type constant struct{ Key, GoName, KtName, Value string }
 
-// coreConst is one Go constant emitted into the core brand_gen.go only. Value is a string or an int.
+// coreConst is one Go constant of the core brand_gen.go; sharedConsts are in the cloud's too. Value
+// is a string or an int.
 type coreConst struct {
 	Name, Doc string
 	Value     any
@@ -68,8 +69,8 @@ type region struct {
 	Label string `json:"label"`
 }
 
-// view is the one value every template receives. Plans and regions are filled for
-// the cloud repo only: core and apps outputs never depend on them.
+// view is the one value every template receives. Plans, regions, CloudConsts and IdleStopMinutes are
+// filled for the cloud repo only: core and apps outputs never depend on them.
 type view struct {
 	Year                                            int
 	Name, Tagline, LegalEntity, LegalAddress        string
@@ -78,9 +79,34 @@ type view struct {
 	Cloud                                           bool
 	CoreConsts                                      []coreConst
 	Currency, PriceNotSet                           string
+	CloudConsts                                     []coreConst
+	IdleStopMinutes                                 int
 	Plans                                           []plan
 	Regions                                         []region
 	Install                                         install
+	hosts                                           product.Hosts
+}
+
+// secondRelayHost is the host name of the second default relay, below the domain.
+func secondRelayHost(h product.Hosts) string { return h.Relay + "2" }
+
+// CheckRelayHosts is called by brand.go.tmpl and renders as nothing. Its error fails the rendering,
+// and gen renders every output before it writes the first. It refuses a second relay host that is
+// another entry of hosts (DNS ignores case) or that is too long for a DNS label.
+func (v view) CheckRelayHosts() (string, error) {
+	h := v.hosts
+	second := secondRelayHost(h)
+	for _, other := range []struct{ key, host string }{
+		{"api", h.API}, {"push", h.Push}, {"docs", h.Docs}, {"links", h.Links}, {"downloads", h.Downloads},
+	} {
+		if strings.EqualFold(second, other.host) {
+			return "", fmt.Errorf(`product.json: the second relay host (hosts.relay with "2" added) is the same as hosts.%s`, other.key)
+		}
+	}
+	if len(second) > 63 {
+		return "", fmt.Errorf(`product.json: the second relay host (hosts.relay with "2" added) is longer than 63 characters`)
+	}
+	return "", nil
 }
 
 // install is what the core installers and README need. Key is empty in development builds and
@@ -107,6 +133,7 @@ func newView(p *product.Product, repo string) view {
 		TeamID:       *id.AppleTeamID,
 		AndroidID:    *id.AndroidApplicationID,
 		URLScheme:    *id.URLScheme,
+		hosts:        p.Hosts,
 		Consts: []constant{
 			{"name", "Name", "NAME", name},
 			{"slug", "Slug", "SLUG", slug},
@@ -146,6 +173,9 @@ func newView(p *product.Product, repo string) view {
 		v.Cloud = true
 		v.Currency = p.Currency
 		v.PriceNotSet = "Price not set"
+		first, second, freeGB := sharedConsts(p)
+		v.CloudConsts = []coreConst{first, second, freeGB}
+		v.IdleStopMinutes = p.IdleStopMin
 		v.Plans = []plan{}
 		for _, pl := range p.Plans {
 			v.Plans = append(v.Plans, plan(pl))
@@ -190,10 +220,21 @@ func checkXcconfig(v view) error {
 	return nil
 }
 
+// sharedConsts are the constants that the core and the cloud both get: the two default relays and
+// the free traffic of a self-hosted relay. p is after Dev.
+func sharedConsts(p *product.Product) (first, second, freeGB coreConst) {
+	domain := *p.Domain
+	first = coreConst{"DefaultRelayURL", "is the first relay used when none is configured.", "wss://" + p.Hosts.Relay + "." + domain}
+	second = coreConst{"SecondRelayURL", "is the second relay used when none is configured.", "wss://" + secondRelayHost(p.Hosts) + "." + domain}
+	freeGB = coreConst{"SelfHostRelayFreeGBMonth", "is the monthly traffic a self-hosted relay serves unthrottled, in GB.", p.SelfHostRelay.FreeGBMonth}
+	return first, second, freeGB
+}
+
 // coreConsts are the names the core registers with the operating system, its default endpoints and
 // the self-hosted relay allowance, all derived from product.json fields. p is after Dev.
 func coreConsts(p *product.Product) []coreConst {
 	slug, domain, org := p.Slug, *p.Domain, *p.Identifiers.GitHubOrg
+	first, second, freeGB := sharedConsts(p)
 	labels := strings.Split(domain, ".")
 	slices.Reverse(labels)
 	pipe := `\\.\pipe\` + slug
@@ -205,12 +246,13 @@ func coreConsts(p *product.Product) []coreConst {
 		{"CtlPipe", "is the Windows named pipe of the control channel; the platform code adds the user.", pipe + "-ctl"},
 		{"HookPipe", "is the Windows named pipe of the hook endpoint; the platform code adds the user.", pipe + "-hook"},
 		{"KeychainLabel", "is the macOS Keychain item label of the master key.", slug + "-master-key"},
-		{"DefaultRelayURL", "is the relay used when none is configured.", "wss://" + p.Hosts.Relay + "." + domain},
+		first,
+		second,
 		{"PushGatewayURL", "is the push gateway.", "https://" + p.Hosts.Push + "." + domain},
 		{"ReleaseAPIURL", "is the GitHub API URL of the latest release of the core repo.", "https://api.github.com/repos/" + org + "/" + slug + "/releases/latest"},
 		{"ReleaseDownloadURL", "is the base URL of the release downloads: append /<tag>/<file>.", "https://github.com/" + org + "/" + slug + "/releases/download"},
 		{"ReleasePublicKey", "is the Base64 Ed25519 key that verifies a release's signed SHA256SUMS; empty when product.json has none, and then nothing installs or updates.", releaseKey(p)},
-		{"SelfHostRelayFreeGBMonth", "is the monthly traffic a self-hosted relay serves unthrottled, in GB.", p.SelfHostRelay.FreeGBMonth},
+		freeGB,
 		{"SelfHostRelayThrottleKbps", "is the speed limit of a self-hosted relay past that traffic, in kbit/s.", p.SelfHostRelay.ThrottleKbps},
 	}
 }

@@ -1,8 +1,9 @@
 package main_test
 
 // Tests for slice S03 (F-05 names, BRAND-NAMES): extra constants in the core
-// internal/brand/brand_gen.go only, every one derived from existing product.json
-// fields, so product.json stays the single source and no field is added.
+// internal/brand/brand_gen.go, every one derived from existing product.json
+// fields, so product.json stays the single source and no field is added. M35-S10
+// adds the second relay and gives the cloud's brand_gen.go three of them.
 //
 // Concept -> value for slug S, domain D (the product value or its dev value), org O
 // (github_org or its dev value), hosts.relay R and hosts.push P, after product.Dev():
@@ -11,16 +12,25 @@ package main_test
 //	ScheduledTaskName S+"d"               WindowsServiceName S+"d"
 //	CtlPipe, HookPipe `\\.\pipe\`+S+"-ctl", `\\.\pipe\`+S+"-hook"
 //	KeychainLabel S+"-master-key"
-//	DefaultRelayURL "wss://"+R+"."+D      PushGatewayURL "https://"+P+"."+D
+//	DefaultRelayURL "wss://"+R+"."+D      SecondRelayURL "wss://"+R+"2."+D
+//	PushGatewayURL "https://"+P+"."+D
 //	ReleaseAPIURL "https://api.github.com/repos/"+O+"/"+S+"/releases/latest"
 //	ReleaseDownloadURL "https://github.com/"+O+"/"+S+"/releases/download"
 //	SelfHostRelayFreeGBMonth, SelfHostRelayThrottleKbps: self_host_relay as integers
 //
 // reverse(D) turns the labels of D around: a.b.c becomes c.b.a.
+//
+// The cloud's brand_gen.go carries DefaultRelayURL, SecondRelayURL and
+// SelfHostRelayFreeGBMonth with the same values, and none of the others.
+//
+// For core and cloud, gen fails and writes nothing when R+"2" is another entry of
+// hosts or is longer than 63 characters.
 
 import (
 	"go/ast"
 	"go/token"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -49,7 +59,8 @@ func (n coreNames) wantStrings() map[string]string {
 		"HookPipe":           `\\.\pipe\` + n.slug + "-hook",
 		"KeychainLabel":      n.slug + "-master-key",
 		"DefaultRelayURL":    "wss://" + n.relayHost + "." + n.domain,
-		"PushGatewayURL":     "https://" + n.pushHost + "." + n.domain,
+		"SecondRelayURL":     "wss://" + n.relayHost + "2." + n.domain,
+		"PushGatewayURL":    "https://" + n.pushHost + "." + n.domain,
 		"ReleaseAPIURL":      "https://api.github.com/repos/" + n.org + "/" + n.slug + "/releases/latest",
 		"ReleaseDownloadURL": "https://github.com/" + n.org + "/" + n.slug + "/releases/download",
 	}
@@ -103,15 +114,35 @@ func checkCoreNames(t *testing.T, doc []byte, want coreNames) {
 	compileGo(t, src)
 }
 
+// cloudNames are the core names that the cloud's Go file carries too.
+var cloudNames = []string{"DefaultRelayURL", "SecondRelayURL", "SelfHostRelayFreeGBMonth"}
+
+func checkCloudNames(t *testing.T, doc []byte, want coreNames) {
+	t.Helper()
+	src := gen(t, doc, "cloud")[goBrand]
+	strs := goStrings(t, src)
+	for _, name := range []string{"DefaultRelayURL", "SecondRelayURL"} {
+		if got, ok := strs[name]; !ok || got != want.wantStrings()[name] {
+			t.Errorf("cloud: %s = %q (present %v), want %q", name, got, ok, want.wantStrings()[name])
+		}
+	}
+	if got, ok := goInts(t, src)["SelfHostRelayFreeGBMonth"]; !ok || got != want.freeGB {
+		t.Errorf("cloud: SelfHostRelayFreeGBMonth = %d (present %v), want %d", got, ok, want.freeGB)
+	}
+	compileGo(t, src)
+}
+
 // The committed file: null domain and org take their development values, so the
 // hosts print example.invalid and the release URLs the development org.
 func TestF05_B_CoreNamesFromCommittedProduct(t *testing.T) {
 	p := committedProduct(t).Dev()
-	checkCoreNames(t, committed(t), coreNames{
+	want := coreNames{
 		slug: p.Slug, domain: *p.Domain, org: *p.Identifiers.GitHubOrg,
 		relayHost: p.Hosts.Relay, pushHost: p.Hosts.Push,
 		freeGB: p.SelfHostRelay.FreeGBMonth, throttle: p.SelfHostRelay.ThrottleKbps,
-	})
+	}
+	checkCoreNames(t, committed(t), want)
+	checkCloudNames(t, committed(t), want)
 	if *p.Domain != devDomain {
 		t.Fatalf("committed product has domain %q; this test expects the development value", *p.Domain)
 	}
@@ -128,14 +159,16 @@ func TestF05_B_CoreNamesFollowProductJSON(t *testing.T) {
 		m["hosts"].(map[string]any)["push"] = "gw"
 		m["self_host_relay"] = map[string]any{"free_gb_month": 7, "throttle_kbps": 100}
 	})
-	checkCoreNames(t, doc, coreNames{
+	want := coreNames{
 		slug: "my-app", domain: "my.app.test", org: "my-org",
 		relayHost: "r1", pushHost: "gw", freeGB: 7, throttle: 100,
-	})
+	}
+	checkCoreNames(t, doc, want)
+	checkCloudNames(t, doc, want)
 }
 
-// The names are core constants: cloud and apps outputs carry none of them, so
-// their pointer bumps stay optional (POINTER-BUMPS).
+// The names are core constants: apps and product outputs carry none of them, and
+// the cloud only those of cloudNames, in its Go file (POINTER-BUMPS).
 func TestF05_B_CoreNamesOnlyInCore(t *testing.T) {
 	doc := committed(t)
 	var names []string
@@ -146,10 +179,68 @@ func TestF05_B_CoreNamesOnlyInCore(t *testing.T) {
 	for _, repo := range []string{"cloud", "apps", "product"} {
 		for path, data := range gen(t, doc, repo) {
 			for _, n := range names {
+				if repo == "cloud" && path == goBrand && slices.Contains(cloudNames, n) {
+					continue
+				}
 				if strings.Contains(string(data), n) {
 					t.Errorf("%s/%s mentions %s", repo, path, n)
 				}
 			}
+		}
+	}
+}
+
+// rejectRelayHosts runs gen for the repos that carry the second relay and requires
+// one "gen: " line that names want, and nothing written to -out.
+func rejectRelayHosts(t *testing.T, doc []byte, want ...string) {
+	t.Helper()
+	for _, repo := range []string{"core", "cloud"} {
+		work, out := t.TempDir(), t.TempDir()
+		write(t, filepath.Join(work, "product.json"), doc)
+		r := run(t, work, nil, "-repo", repo, "-out", out)
+		if r.code == 0 {
+			t.Errorf("%s: exit 0, want non-zero", repo)
+		}
+		if !strings.HasPrefix(r.stderr, "gen: ") || strings.Contains(strings.TrimSuffix(r.stderr, "\n"), "\n") {
+			t.Errorf("%s: stderr must be one line starting \"gen: \", got %q", repo, r.stderr)
+		}
+		for _, w := range want {
+			if !strings.Contains(r.stderr, w) {
+				t.Errorf("%s: stderr %q does not mention %q", repo, strings.TrimSpace(r.stderr), w)
+			}
+		}
+		if n := len(readTree(t, out)); n != 0 {
+			t.Errorf("%s: %d file(s) written despite the error", repo, n)
+		}
+	}
+}
+
+func TestM35S10_HostNamedLikeTheSecondRelayWritesNothing(t *testing.T) {
+	for _, key := range []string{"api", "push", "docs", "links", "downloads"} {
+		for _, host := range []string{"r12", "R12"} {
+			t.Run(key+"/"+host, func(t *testing.T) {
+				doc := variant(t, func(m map[string]any) {
+					hosts := m["hosts"].(map[string]any)
+					hosts["relay"], hosts[key] = "r1", host
+				})
+				rejectRelayHosts(t, doc, "second relay", "hosts."+key)
+			})
+		}
+	}
+}
+
+// The second relay adds one character, so a relay host may hold 62 and no more.
+func TestM35S10_RelayHostTooLongForTheSecondRelayWritesNothing(t *testing.T) {
+	relay := func(n int) []byte {
+		return variant(t, func(m map[string]any) {
+			m["hosts"].(map[string]any)["relay"] = strings.Repeat("a", n)
+		})
+	}
+	rejectRelayHosts(t, relay(63), "second relay", "63")
+	for _, repo := range []string{"core", "cloud"} {
+		want := "wss://" + strings.Repeat("a", 62) + "2." + devDomain
+		if got := goStrings(t, gen(t, relay(62), repo)[goBrand])["SecondRelayURL"]; got != want {
+			t.Errorf("%s: SecondRelayURL = %q, want %q", repo, got, want)
 		}
 	}
 }

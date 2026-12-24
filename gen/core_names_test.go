@@ -60,7 +60,7 @@ func (n coreNames) wantStrings() map[string]string {
 		"KeychainLabel":      n.slug + "-master-key",
 		"DefaultRelayURL":    "wss://" + n.relayHost + "." + n.domain,
 		"SecondRelayURL":     "wss://" + n.relayHost + "2." + n.domain,
-		"PushGatewayURL":    "https://" + n.pushHost + "." + n.domain,
+		"PushGatewayURL":     "https://" + n.pushHost + "." + n.domain,
 		"ReleaseAPIURL":      "https://api.github.com/repos/" + n.org + "/" + n.slug + "/releases/latest",
 		"ReleaseDownloadURL": "https://github.com/" + n.org + "/" + n.slug + "/releases/download",
 	}
